@@ -89,7 +89,7 @@ def pair(source, brief, examples):
         }
 
 
-def replay(root):
+def replay_asr(root):
     seen = set()
     for split, folder in (("dev", "dev_audio_final_v2"), ("test", "test_audio_final_v1")):
         rows = read(root / "outputs/hw2/asr" / folder / "results.json")
@@ -132,6 +132,8 @@ def replay(root):
                 ),
             )
 
+
+def replay_drafts(root):
     base = root / "outputs/offline-evaluation"
     drafts = read(base / "v2/dev5/drafts.json")
     style = read(base / "v2/agreement.json")
@@ -139,6 +141,9 @@ def replay(root):
     a, b = [read(base / f"v5/{name}.json") for name in "ab"]
     assert len(drafts) == 4
     usage = {arm: [] for arm in ARMS}
+    within_range = dict.fromkeys(ARMS, 0)
+    preserved = dict.fromkeys(ARMS, 0)
+    required = sum(len(a[key + "/generic"]["points"]) for key in drafts)
     for key, rows in drafts.items():
         receipts = [read(base / "v2/calls" / (r["call"] + ".json")) for r in rows]
         body = json.loads(receipts[1]["request"]["messages"][1]["content"])
@@ -157,6 +162,8 @@ def replay(root):
             x, y = a[key + "/" + arm], b[key + "/" + arm]
             assert x["points"] == y["points"]
             labels = list(x["points"].values())
+            within_range[arm] += row["miss"] == 0
+            preserved[arm] += labels.count("preserved")
             print(
                 key,
                 arm,
@@ -178,14 +185,21 @@ def replay(root):
             style[key]["reviewers"],
         )
 
+    print("Eligible style pairs", sum(practice[k]["eligible"] for k in drafts), "/", len(drafts))
     for arm, entries in usage.items():
+        print(
+            arm,
+            f"completed {len(entries)}/{len(drafts)}",
+            f"in range {within_range[arm]}/{len(drafts)}",
+            f"preserved {preserved[arm]}/{required}",
+        )
         if entries:
             print(
                 arm,
                 "median seconds",
-                statistics.median(t for t, _ in entries),
+                f"{statistics.median(t for t, _ in entries):.2f}",
                 "max USD",
-                max(cost for _, cost in entries),
+                f"{max(cost for _, cost in entries):.6f}",
             )
 
 
@@ -237,18 +251,25 @@ def main():
     if (args.reference or args.generate) and not args.audio:
         parser.error("--reference and --generate require --audio")
     if args.replay:
-        replay(args.replay)
+        replay_asr(args.replay)
+        replay_drafts(args.replay)
     elif args.audio:
         infer(args, brief)
     else:
         ref = "I did NOT leave."
         print(normalize(ref), score(ref, "I did leave."), "words", count(ref))
         assert score(ref, "I did leave.")["wer"] == 0.25
-        print(
-            json.dumps(
-                list(pair(ref, brief, [{"format": "blog", "text": "I tried again."}])), indent=2
-            )
-        )
+        samples = [{"format": brief["format"], "text": "I tried again."}]
+        generic, personalized = pair(ref, brief, samples)
+        user_message = personalized["messages"][1]
+        body = json.loads(user_message["content"])
+        examples = body.pop("style_examples")
+        assert examples == samples
+        user_message["content"] = json.dumps(body, ensure_ascii=False, indent=2)
+        assert personalized == generic
+        print("Shared task:", body["task"])
+        print("Only difference: personalized request adds", examples)
+        print("Offline example. No requests sent.")
 
 
 if __name__ == "__main__":
