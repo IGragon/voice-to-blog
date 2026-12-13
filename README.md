@@ -1,19 +1,104 @@
 # Voice-to-Blog
 
-Voice-to-Blog is a personal writing assistant that turns spoken ideas into drafts
-using the author's writing style. It is developed for the ML System Design course.
+Локальное приложение превращает голосовую заметку на английском или русском
+в редактируемый черновик блога или поста для Telegram. Аудио обрабатывает
+Whisper small. DeepSeek V4.1 Flash получает расшифровку и образцы письма.
 
-The PoC takes an audio recording, transcribes it locally, and creates
-one draft for a blog or Telegram. It supports English and Russian. Output length
-is configurable, typically around 300 words and up to 550 for a detailed post.
+**Проверяйте факты перед публикацией.** На [валидации](reports/hw3/results.ru.md)
+все 24 текста уложились в заданный объём после правки. Полную автоматическую
+проверку прошёл один текст. Приложение не публикует материалы.
 
-HW2 documents data preparation, exploratory analysis and model evaluation.
-The submission contains only reports and essential figures. Datasets, recordings,
-implementation code and raw experiment outputs are kept outside this branch.
+## Быстрая проверка
 
-- [System design — Russian](docs/ml_system_design_doc.md)
-- [EDA report — Russian](reports/hw2/eda_report.ru.md)
-- [HW2 grading checklist — Russian](docs/hw2_grading_checklist.ru.md)
+Нужны Python 3.12 и uv. Из корня проекта выполните
 
-The application remains a later milestone. Editing workflows, preference learning,
-publishing agents and platform integrations belong to the longer-term product.
+```sh
+uv sync --locked
+uv run --locked streamlit run app.py --server.address 127.0.0.1
+```
+
+Откройте [приложение](http://127.0.0.1:8501) или адрес из терминала.
+Без ключа включится демонстрация.
+В ней можно редактировать готовый пример, менять диапазон слов и сохранять
+Markdown. Модели и внешние сервисы в демонстрации не используются.
+
+## Работа с записью
+
+1. В корне проекта создайте файл `.env` с переменной `OPENROUTER_API_KEY`.
+   Перезапустите приложение и выключите **Offline demo**, если режим включён.
+2. Запишите заметку или загрузите аудиофайл до 50 МиБ и 15 минут.
+   Выберите язык записи, формат и объём. При желании добавьте свои публикации
+   на том же языке, разделив их строкой `---`.
+3. Нажмите **Generate draft**. При первом запуске Whisper загрузит веса.
+   Для локальной копии укажите путь к папке модели в `WHISPER_MODEL`.
+4. Чтобы изменить объём, выберите новый диапазон и нажмите **Adjust length**.
+   Приложение отправит текущую редакцию текста, исходную расшифровку и образцы.
+   Язык и формат останутся прежними.
+5. Проверьте текст и сохраните его кнопкой **Download Markdown** до закрытия вкладки.
+
+По умолчанию задано 250–350 слов. Для подробного текста выберите 450–550.
+Генерация и повторная обработка требуют от двух до четырёх платных вызовов
+каждая. Модель нумерует слова в обратном порядке. Программа убирает метки,
+проверяет длину и пунктуацию и при необходимости запрашивает до двух исправлений.
+Последний вызов предлагает точечные правки. Проверьте факты и завершённость
+текста самостоятельно. В истории вызовов видны время и известные расходы.
+
+При удалённом доступе аудио поступает на компьютер, где запущен Streamlit.
+Если загрузка прервалась, нажмите **Remove file** и выберите файл заново.
+Перед обновлением страницы сохраните запись и черновик. При разрыве
+соединения данные сеанса можно потерять.
+
+OpenRouter и провайдер модели получают текст заметки и примеры. Удалите
+лишние персональные данные. Приложение показывает сумму расходов за сеанс,
+если провайдер её сообщил. Изменения живут в текущей сессии.
+
+## Ускорение и тесты
+
+По умолчанию Whisper работает на CPU в режиме INT8. Для ускорения на Linux
+x86-64 с совместимым драйвером NVIDIA установите дополнительные библиотеки
+и включите CUDA FP16 в том же терминале.
+
+```sh
+uv sync --locked --extra gpu
+export LD_LIBRARY_PATH="$(pwd)/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:$(pwd)/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib:${LD_LIBRARY_PATH:-}"
+WHISPER_DEVICE=cuda uv run --locked --extra gpu streamlit run app.py --server.address 127.0.0.1
+```
+
+Для тестов без ключа выполните `uv run --locked python -m pytest`.
+Методика нагрузочной проверки описана в [разделе 4](docs/ml_system_design_doc.md#4-внедрение).
+
+- [Дизайн системы](docs/ml_system_design_doc.md)
+- [Анализ данных](reports/hw2/eda_report.ru.md)
+- [Проверка моделей](reports/hw3/results.ru.md)
+
+## Проверка нагрузки
+
+В локальный JSON-массив добавьте шесть разных объектов такого вида.
+Путь к записи задаётся относительно этого файла.
+
+```json
+{"split":"dev","audio":"example.wav","language":"ru-RU","format":"telegram","low":250,"high":350,"examples":[]}
+```
+
+Используйте шесть записей разработки, по три на каждом языке. В каждом режиме одни и те же
+шесть записей проходят дважды. Скрипт запускает 1, 2 и 4 рабочих потока
+по очереди. Веса Whisper загружаются один раз. Первый прогрев в замер не входит.
+
+Для проверки без платных вызовов запустите
+`uv run --locked python -m scripts.load_test cases.json`.
+Скрипт распознает речь и подготовит запросы. Для замера с CUDA и OpenRouter
+задайте переменные из разделов выше и выполните
+
+```sh
+mkdir -p outputs
+WHISPER_DEVICE=cuda uv run --locked --extra gpu python -m scripts.load_test cases.json \
+  --live --budget 0.15 > outputs/load.jsonl 2> outputs/progress.log
+```
+
+Режим `--live` включает 36 заданий по 2–4 платных вызова. Скрипт проверяет
+остаток бюджета перед каждым вызовом. Если цены нет, резерв остаётся занятым.
+Первая строка JSONL содержит время загрузки и прогрева. Далее идёт по строке
+на каждый режим. Время `queue_s` показывает ожидание Whisper и уже входит
+в `asr` и `total`. В журнале хода проверки нет аудио, расшифровок и постов.
+
+[Результаты и ограничения замера](docs/ml_system_design_doc.md#47-нагрузочное-тестирование).

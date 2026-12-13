@@ -1,10 +1,23 @@
 [project]
 name = "voice-to-blog"
 version = "0.1.0"
-description = "A personalized, voice-first content studio with safe agent-driven publishing operations."
+description = "Turn a voice note into an editable blog or Telegram draft."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
-dependencies = []
+dependencies = [
+    "av==16.0.1",
+    "ctranslate2==4.9.0",
+    "faster-whisper==1.2.1",
+    "python-dotenv>=1,<2",
+    "requests>=2.32,<3",
+    "streamlit>=1.68,<2",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "nvidia-cublas-cu12>=12,<13 ; platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9,<10 ; platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
 
 [dependency-groups]
 dev = [
